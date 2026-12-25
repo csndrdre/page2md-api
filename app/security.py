@@ -36,18 +36,27 @@ def get_payment_info() -> dict[str, Any]:
     rapidapi_url = os.getenv("RAPIDAPI_LISTING_URL", "").strip()
     pack_price = get_pack_price_usd()
     info: dict[str, Any] = {
-        "pricing_model": "paypal_instant_key_or_subscription_or_usdc",
+        "pricing_model": "x402_per_call_or_unified_45_tool_pass_or_rapidapi",
+        "unified_scope": "all_45_tools_across_5_services",
+        "storefront_url": "https://csndrdre.github.io/agent-toolbox-mcp/",
+        "x402_per_call_usd": "0.01",
         "rapidapi_url": rapidapi_url or None,
         "paypal_checkout": {
             "enabled": is_paypal_configured(),
             "environment": get_paypal_env(),
             "pack_price_usd": pack_price,
-            "create_order_endpoint": "/v1/billing/paypal/create-order",
+            "create_order_endpoint": "/v1/billing/paypal/create-order?tier=starter|pro|agency",
             "capture_order_endpoint": "/v1/billing/paypal/capture-order",
+            "tiers": {
+                "starter": {"price_usd": "3.00", "valid_days": 30, "scope": "all_45_tools"},
+                "pro": {"price_usd": pack_price, "valid_days": 365, "scope": "all_45_tools"},
+                "agency": {"price_usd": "29.00", "valid_days": 365, "rpm_multiplier": 5, "scope": "all_45_tools"},
+            },
         },
         "tiers": [
-            {"name": "Basic (Free)", "price_usd_month": 0, "requests_per_month": 100},
-            {"name": "Pro Instant Pack (PayPal)", "price_usd_one_time": float(pack_price), "requests_included": 10000},
+            {"name": "Starter Pass (PayPal)", "price_usd_one_time": 3.0, "valid_days": 30, "scope": "all_45_tools"},
+            {"name": "Pro Instant Pack (PayPal)", "price_usd_one_time": float(pack_price), "valid_days": 365, "scope": "all_45_tools"},
+            {"name": "Agency Pass (PayPal, 5x RPM)", "price_usd_one_time": 29.0, "valid_days": 365, "scope": "all_45_tools"},
             {"name": "Pro (RapidAPI)", "price_usd_month": 10, "requests_per_month": 10000},
             {"name": "Ultra (RapidAPI)", "price_usd_month": 29, "requests_per_month": 100000},
         ],
@@ -61,10 +70,11 @@ def get_payment_info() -> dict[str, Any]:
             "token_contract": BASE_USDC_CONTRACT,
             "decimals": 6,
             "pay_to": pay_to_base,
-            "price_per_call_usd": os.getenv("PRICE_PER_CALL_USD", "0.005"),
+            "price_per_call_usd": os.getenv("PRICE_PER_CALL_USD", "0.01"),
             "instant_claim_endpoint": "/v1/billing/usdc/claim",
-            "starter_pack_usdc": "1.00 (30 days)",
-            "pro_pack_usdc": "10.00 (365 days)",
+            "starter_pack_usdc": "1.00 (30 days, all 45 tools)",
+            "pro_pack_usdc": "10.00 (365 days, all 45 tools)",
+            "agency_pack_usdc": "25.00 (365 days, 5x RPM, all 45 tools)",
         }
     return info
 
@@ -122,6 +132,7 @@ def verify_access(
     signed_enabled = is_paypal_configured() or bool(os.getenv("TOKEN_SIGNING_SECRET", "").strip())
 
     caller_id: str | None = None
+    rpm_mult = 1
     if rapid_secret or valid_keys or signed_enabled:
         authorized = False
         if rapid_secret and x_rapidapi_proxy_secret and hmac.compare_digest(x_rapidapi_proxy_secret, rapid_secret):
@@ -138,13 +149,15 @@ def verify_access(
             if claims:
                 authorized = True
                 caller_id = f"paypal:{claims.get('ord', 'user')}"
+                if claims.get("tier") in ("agency", "usdc_agency"):
+                    rpm_mult = 5
         if not authorized:
             if os.getenv("PAY_TO_BASE_ADDRESS", "").strip() or is_paypal_configured():
                 raise HTTPException(
                     status_code=402,
                     detail={
                         "error": "Payment or API key required",
-                        "hint": "Provide X-API-Key, purchase instant $10 access via PayPal at /, subscribe via RapidAPI, or pay Base USDC.",
+                        "hint": "Provide X-API-Key, unlock all 45 tools ($3/$10/$29) via PayPal at https://csndrdre.github.io/agent-toolbox-mcp/, subscribe via RapidAPI, or pay Base USDC.",
                         "payment": get_payment_info(),
                     },
                 )
@@ -153,5 +166,5 @@ def verify_access(
         host = request.client.host if request.client else "local"
         caller_id = f"dev:{host}"
 
-    _enforce_rate_limit(caller_id, int(os.getenv("RATE_LIMIT_RPM", str(RATE_LIMIT_RPM))))
+    _enforce_rate_limit(caller_id, int(os.getenv("RATE_LIMIT_RPM", str(RATE_LIMIT_RPM))) * rpm_mult)
     return caller_id

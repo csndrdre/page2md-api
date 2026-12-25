@@ -3,7 +3,7 @@
   "info": {
     "title": "Page2MD Micro-API",
     "description": "Convert messy HTML or public HTTP(S) URLs into clean LLM-ready Markdown, structured JSON tables, deduplicated links, metadata, and estimated token counts. Takes html or url. SSRF-hardened, zero headless browser. For JS-rendered SPA screenshots, use a headless browser API instead.",
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "paths": {
     "/health": {
@@ -122,15 +122,53 @@
       "post": {
         "summary": "Paypal Create Order Endpoint",
         "operationId": "paypal_create_order_endpoint_v1_billing_paypal_create_order_post",
+        "parameters": [
+          {
+            "name": "tier",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "pro",
+              "title": "Tier"
+            }
+          },
+          {
+            "name": "return_base",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Return Base"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
                   "type": "object",
+                  "additionalProperties": true,
                   "title": "Response Paypal Create Order Endpoint V1 Billing Paypal Create Order Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -256,7 +294,7 @@
             }
           },
           "402": {
-            "description": "Payment Required \u2014 x402 v2 USDC offer on Base Mainnet & Solana Mainnet ($0.02/call)"
+            "description": "Payment Required \u2014 x402 v2 USDC offer on Base Mainnet & Solana Mainnet ($0.01/call)"
           },
           "422": {
             "description": "Validation Error",
@@ -274,7 +312,7 @@
             "x402"
           ],
           "pricingMode": "fixed",
-          "price": "0.02",
+          "price": "0.01",
           "currency": "USD",
           "networks": [
             "eip155:8453",

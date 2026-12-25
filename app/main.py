@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import os
 import urllib.error
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
@@ -33,7 +34,7 @@ from app.x402 import X402PaymentMiddleware, X402RouteSpec, openapi_x_payment_inf
 
 app = FastAPI(
     title="Page2MD Micro-API",
-    version="0.4.0",
+    version="0.5.0",
     description=(
         "Convert messy HTML or public HTTP(S) URLs into clean LLM-ready Markdown, structured JSON tables, "
         "deduplicated links, metadata, and estimated token counts. Takes html or url. "
@@ -55,6 +56,27 @@ X402_ROUTES = {
     ),
 }
 app.add_middleware(X402PaymentMiddleware, routes=X402_ROUTES, has_alt_auth=has_valid_alt_auth)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["PAYMENT-REQUIRED", "PAYMENT-RESPONSE"],
+)
+
+STOREFRONT_URL = "https://csndrdre.github.io/agent-toolbox-mcp/"
+ALLOWED_CHECKOUT_BASES = ("https://csndrdre.github.io/agent-toolbox-mcp",)
+
+
+def _resolve_checkout_base(request: Request, return_base: str | None) -> str:
+    origin = str(request.base_url).rstrip("/")
+    if origin.startswith("http://") and not any(h in origin for h in ("127.0.0.1", "localhost", "testserver")):
+        origin = "https://" + origin.removeprefix("http://")
+    if return_base:
+        rb = return_base.strip().rstrip("/")
+        if any(rb == allowed or rb.startswith(allowed + "/") for allowed in ALLOWED_CHECKOUT_BASES) or rb == origin:
+            return rb
+    return origin
 
 
 class ExtractRequest(BaseModel):
@@ -86,8 +108,12 @@ def _build_landing_html() -> str:
     pack_price = get_pack_price_usd()
     badge = " (Sandbox Test Mode)" if pp_env == "SANDBOX" else ""
     buy_btn = (
-        f'<button class="btn paypal" id="buyBtn" onclick="buyWithPayPal()">'
+        '<div style="display:flex;flex-wrap:wrap;gap:8px;">'
+        '<button class="btn" style="background:#0ea5e9;" onclick="buyWithPayPal(\'starter\')">$3 Starter (30d)</button>'
+        f'<button class="btn paypal" id="buyBtn" onclick="buyWithPayPal(\'pro\')">'
         f'Buy Instant API Key — ${pack_price} via PayPal{badge}</button>'
+        '<button class="btn" style="background:#8b5cf6;" onclick="buyWithPayPal(\'agency\')">$29 Agency (5x RPM)</button>'
+        '</div>'
         if pp_enabled
         else '<a class="btn sec" href="/pricing">View Pricing &amp; USDC / RapidAPI Access</a>'
     )
@@ -123,6 +149,10 @@ def _build_landing_html() -> str:
 </head>
 <body>
   <div class="wrap">
+    <div style="background:linear-gradient(90deg,#2e1065,#172554);border:1px solid #8b5cf6;border-radius:10px;padding:10px 14px;margin-bottom:18px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:0.9rem;">
+      <span><strong>One Key = All 45 Tools:</strong> Your Page2MD key also unlocks Agent Toolbox (20), Data Forge (20), CSV Doctor (2) &amp; LogStruct (2).</span>
+      <a href="{STOREFRONT_URL}" style="color:#c4b5fd;font-weight:700;text-decoration:none;">Browse Full 45-Tool Storefront &rarr;</a>
+    </div>
     <h1>Page2MD Micro-API</h1>
     <p class="sub">Turn raw HTML or public URLs into clean LLM/RAG-ready Markdown, structured JSON tables, deduplicated links, metadata, and token counts—sub-15ms, SSRF-hardened, zero headless Chromium bloat.</p>
     <div class="actions">
@@ -161,8 +191,8 @@ def _build_landing_html() -> str:
 
     <div class="buycard">
       <div>
-        <strong style="font-size:1.05rem;">Need Production URL &amp; Large HTML Extraction (up to 2 MB, 60 req/min)?</strong>
-        <div style="color:#93a3c7; font-size:0.92rem; margin-top:4px;">Instant signed API key via PayPal or trustless Base Mainnet Native USDC (<strong>$1</strong> = 30d Starter &middot; <strong>$10</strong> = 1yr Pro).</div>
+        <strong style="font-size:1.05rem;">Need Production URL &amp; Large HTML Extraction (+ All 45 Suite Tools)?</strong>
+        <div style="color:#93a3c7; font-size:0.92rem; margin-top:4px;">Instant signed API key via PayPal (<strong>$3</strong> Starter &middot; <strong>$10</strong> 1yr Pro &middot; <strong>$29</strong> Agency 5x RPM), Base Mainnet USDC (<strong>$1 / $10 / $25</strong>), or <strong>$0.01/call</strong> x402.</div>
       </div>
       <div>{buy_btn}</div>
     </div>
@@ -170,8 +200,8 @@ def _build_landing_html() -> str:
     <div class="card" style="margin-top:16px;">
       <h2>Instant Self-Serve Base Mainnet USDC Unlock (No Account Needed)</h2>
       <div style="color:#93a3c7; font-size:0.9rem; margin-bottom:10px;">
-        Send <strong>1+ USDC</strong> (Starter, 30d) or <strong>10+ USDC</strong> (Pro, 1 yr) on <strong>Base Mainnet</strong> to
-        <code>{os.getenv("PAY_TO_BASE_ADDRESS", "0xAe2FA2aFd29b4d080BcA71D19e956931be45d136")}</code>, then paste your tx hash for an immediate <code>X-API-Key</code>:
+        Send <strong>1+ USDC</strong> (Starter, 30d), <strong>10+ USDC</strong> (Pro, 1 yr), or <strong>25+ USDC</strong> (Agency, 1 yr 5x RPM) on <strong>Base Mainnet</strong> to
+        <code>{os.getenv("PAY_TO_BASE_ADDRESS", "0xAe2FA2aFd29b4d080BcA71D19e956931be45d136")}</code>, then paste your tx hash for an immediate all-45-tools <code>X-API-Key</code>:
       </div>
       <div style="display:flex; flex-wrap:wrap; gap:8px;">
         <input id="usdcTx" type="text" placeholder="0x... Base Mainnet USDC transaction hash" style="flex:1; min-width:260px; background:#090d1a; color:#e6ecf8; border:1px solid #253052; border-radius:8px; padding:10px 12px; font-family:ui-monospace,Consolas,monospace; font-size:13px;" />
@@ -199,12 +229,12 @@ def _build_landing_html() -> str:
       }}
     }}
 
-    async function buyWithPayPal() {{
+    async function buyWithPayPal(tier='pro') {{
       const btn = document.getElementById('buyBtn');
       const banner = document.getElementById('payBanner');
-      btn.disabled = true; btn.textContent = 'Creating PayPal Checkout...';
+      if (btn) {{ btn.disabled = true; btn.textContent = 'Creating PayPal Checkout...'; }}
       try {{
-        const res = await fetch('/v1/billing/paypal/create-order', {{ method: 'POST' }});
+        const res = await fetch('/v1/billing/paypal/create-order?tier=' + encodeURIComponent(tier), {{ method: 'POST' }});
         const data = await res.json();
         if (!res.ok || !data.approve_url) {{
           banner.className = 'banner err'; banner.style.display = 'block';
@@ -216,7 +246,7 @@ def _build_landing_html() -> str:
         banner.className = 'banner err'; banner.style.display = 'block';
         banner.textContent = 'Network error: ' + e;
       }} finally {{
-        btn.disabled = false;
+        if (btn) btn.disabled = false;
       }}
     }}
 
@@ -293,14 +323,15 @@ def llms_txt(request: Request) -> str:
     return (
         f"# Page2MD Micro-API (v{app.version})\n\n"
         "> SSRF-hardened HTML & public webpage to LLM/RAG-ready Markdown, structured JSON tables, links, metadata & token counts.\n\n"
-        "## Paid Endpoint ($0.02 USDC/call via x402 v2 on Base & Solana Mainnet)\n"
+        "## Paid Endpoint ($0.01 USDC/call via x402 v2 on Base & Solana Mainnet)\n"
         f"- POST {origin}/v1/extract — Convert raw HTML or a public URL into clean GitHub-Flavored Markdown, JSON tables, links & token count.\n\n"
         "## Discovery & Payment\n"
+        f"- Full 45-Tool Storefront & Unified Key Checkout: {STOREFRONT_URL}\n"
         f"- OpenAPI 3.1: {origin}/openapi.json\n"
         f"- x402 Discovery: {origin}/.well-known/x402\n"
         f"- Base Mainnet USDC payTo: {pay_base}\n"
         f"- Solana Mainnet USDC payTo: {pay_sol}\n"
-        f"- Self-Serve Base USDC Pass ($1 Starter / $10 Pro) & $10 PayPal Checkout: {origin}/\n"
+        f"- Self-Serve Unified 45-Tool Pass: PayPal ($3 Starter / $10 Pro / $29 Agency) or Base USDC ($1 / $10 / $25) at {origin}/\n"
         "- MCP Server (all 45 suite tools): npx -y github:csndrdre/agent-toolbox-mcp\n"
     )
 
@@ -356,12 +387,16 @@ def usdc_claim_endpoint(payload: ClaimUsdcRequest) -> dict:
 
 
 @app.post("/v1/billing/paypal/create-order")
-def paypal_create_order_endpoint(request: Request) -> dict:
+def paypal_create_order_endpoint(
+    request: Request,
+    tier: str = Query(default="pro"),
+    return_base: str | None = Query(default=None),
+) -> dict:
     if not is_paypal_configured():
         raise HTTPException(status_code=503, detail="PayPal checkout is not configured on this server yet.")
-    base_url = str(request.base_url).rstrip("/")
+    base_url = _resolve_checkout_base(request, return_base)
     try:
-        return create_paypal_order(return_url=f"{base_url}/?paypal_return=1", cancel_url=f"{base_url}/?paypal_cancel=1")
+        return create_paypal_order(return_url=f"{base_url}/?paypal_return=1", cancel_url=f"{base_url}/?paypal_cancel=1", tier=tier)
     except urllib.error.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"PayPal API error ({exc.code}).") from exc
     except Exception as exc:
@@ -390,10 +425,10 @@ def demo_extract_endpoint(payload: DemoExtractRequest, _caller: str = Depends(ve
     return extract_html(payload.html, ExtractOptions(main_content_only=payload.main_content_only))
 
 
-X402_RESPONSES = {402: {"description": "Payment Required — x402 v2 USDC offer on Base Mainnet & Solana Mainnet ($0.02/call)"}}
+X402_RESPONSES = {402: {"description": "Payment Required — x402 v2 USDC offer on Base Mainnet & Solana Mainnet ($0.01/call)"}}
 
 
-@app.post("/v1/extract", openapi_extra=openapi_x_payment_info("0.02"), responses=X402_RESPONSES)
+@app.post("/v1/extract", openapi_extra=openapi_x_payment_info("0.01"), responses=X402_RESPONSES)
 def extract_endpoint(payload: ExtractRequest, _caller: str = Depends(verify_access)) -> dict:
     if not payload.html and not payload.url:
         raise HTTPException(status_code=422, detail="Provide either 'html' or 'url'.")
