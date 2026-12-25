@@ -30,11 +30,12 @@ from app.security import (
     verify_access,
     verify_demo_access,
 )
+from app.mcp_http import McpPromptDef, McpToolDef, mount_mcp_http
 from app.x402 import X402PaymentMiddleware, X402RouteSpec, openapi_x_payment_info
 
 app = FastAPI(
     title="Page2MD Micro-API",
-    version="0.5.0",
+    version="0.6.0",
     description=(
         "Convert messy HTML or public HTTP(S) URLs into clean LLM-ready Markdown, structured JSON tables, "
         "deduplicated links, metadata, and estimated token counts. Takes html or url. "
@@ -61,7 +62,7 @@ app.add_middleware(
     allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["PAYMENT-REQUIRED", "PAYMENT-RESPONSE"],
+    expose_headers=["PAYMENT-REQUIRED", "PAYMENT-RESPONSE", "Mcp-Session-Id"],
 )
 
 STOREFRONT_URL = "https://csndrdre.github.io/agent-toolbox-mcp/"
@@ -332,7 +333,8 @@ def llms_txt(request: Request) -> str:
         f"- Base Mainnet USDC payTo: {pay_base}\n"
         f"- Solana Mainnet USDC payTo: {pay_sol}\n"
         f"- Self-Serve Unified 45-Tool Pass: PayPal ($3 Starter / $10 Pro / $29 Agency) or Base USDC ($1 / $10 / $25) at {origin}/\n"
-        "- MCP Server (all 45 suite tools): npx -y github:csndrdre/agent-toolbox-mcp\n"
+        f"- Remote Streamable HTTP MCP Endpoint: {origin}/mcp\n"
+        "- Local stdio MCP Server (all 45 suite tools): npx -y github:csndrdre/agent-toolbox-mcp\n"
     )
 
 
@@ -457,3 +459,46 @@ def extract_endpoint(payload: ExtractRequest, _caller: str = Depends(verify_acce
         base_url=effective_base,
     )
     return extract_html(html_content, opts)
+
+
+def _mcp_demo_extract(a: dict) -> dict:
+    html = str(a.get("html") or "")
+    if not html:
+        raise ValueError("Provide raw 'html' (<=12 KB) for free demo extraction.")
+    if len(html.encode("utf-8")) > DEMO_MAX_BYTES:
+        raise ValueError(f"Demo HTML limited to {DEMO_MAX_BYTES} bytes.")
+    return extract_html(html, ExtractOptions(main_content_only=bool(a.get("main_content_only", True))))
+
+
+def _mcp_extract(a: dict) -> dict:
+    req = ExtractRequest(**a)
+    if not req.html and not req.url:
+        raise ValueError("Provide either 'html' or 'url'.")
+    html_content = req.html or ""
+    effective_base = req.base_url
+    if req.url:
+        final_url, html_content = fetch_public_url(req.url)
+        effective_base = final_url
+    else:
+        limit = int(os.getenv("MAX_HTML_BYTES", str(MAX_HTML_BYTES)))
+        if len(html_content.encode("utf-8")) > limit:
+            raise ValueError(f"HTML payload exceeds {limit} bytes.")
+    return extract_html(html_content, ExtractOptions(main_content_only=req.main_content_only, include_tables=req.include_tables, include_links=req.include_links, include_headings=req.include_headings, base_url=effective_base))
+
+
+mount_mcp_http(
+    app,
+    server_name="page2md-api",
+    server_version=app.version,
+    price_label="$0.01",
+    tools=[
+        McpToolDef("list_payment_options", "List Payment & Unified Key Options", "Return $3/$10/$29 unified 45-tool checkout and x402 Base/Solana USDC pricing.", {"type": "object", "properties": {}}, lambda _a: get_payment_info(), x402_path=None),
+        McpToolDef("demo_html_to_markdown", "Free HTML-to-Markdown Sandbox (<=12 KB)", "Convert raw HTML snippets (<=12 KB) to clean GFM Markdown, JSON tables, and token count for free without an API key.", {"type": "object", "properties": {"html": {"type": "string"}, "main_content_only": {"type": "boolean"}}, "required": ["html"]}, _mcp_demo_extract, x402_path=None),
+        McpToolDef("page_to_markdown", "Extract Webpage or HTML to RAG Markdown + Tables", X402_ROUTES[("POST", "/v1/extract")].description, X402_ROUTES[("POST", "/v1/extract")].input_schema, _mcp_extract, x402_path="/v1/extract", open_world=True),
+    ],
+    x402_routes=X402_ROUTES,
+    prompts=[
+        McpPromptDef("extract_webpage_for_rag", "Fetch a public URL and convert it to clean RAG Markdown and structured JSON tables.", [{"name": "url", "description": "Public HTTPS URL", "required": True}], lambda a: f"Use page_to_markdown on {a.get('url', 'https://example.com')} and return the clean Markdown summary and extracted tables."),
+    ],
+    llms_builder=llms_txt,
+)
