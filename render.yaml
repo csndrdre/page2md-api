@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: page2md-api
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: MAX_HTML_BYTES
+        value: "2097152"
+      - key: RATE_LIMIT_RPM
+        value: "60"
+      - key: DEMO_RATE_LIMIT_RPM
+        value: "10"
+      - key: PAY_TO_BASE_ADDRESS
+        value: "0x314DA6322525A9fD545bA43f06c5e71fC32c061f"
+      - key: PRICE_PER_CALL_USD
+        value: "0.005"
+      - key: PAYPAL_PACK_PRICE_USD
+        value: "10.00"
+      - key: PAYPAL_ENVIRONMENT
+        value: "SANDBOX"
+      - key: PAYPAL_CLIENT_ID
+        sync: false
+      - key: PAYPAL_CLIENT_SECRET
+        sync: false
+      - key: TOKEN_SIGNING_SECRET
+        sync: false
+      - key: RAPIDAPI_PROXY_SECRET
+        sync: false
+      - key: API_KEYS
+        sync: false

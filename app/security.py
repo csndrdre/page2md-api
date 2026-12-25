@@ -1,0 +1,134 @@
+"""Auth, HTTP 402 discovery, payload caps, and rate limiting for Page2MD Micro-API."""
+
+from __future__ import annotations
+
+import hmac
+import os
+import time
+from collections import defaultdict, deque
+from typing import Any
+from fastapi import Header, HTTPException, Request
+
+from app.billing import get_pack_price_usd, get_paypal_env, is_paypal_configured, verify_signed_api_key
+
+MAX_HTML_BYTES = int(os.getenv("MAX_HTML_BYTES", str(2 * 1024 * 1024)))
+DEMO_MAX_BYTES = 12 * 1024
+RATE_LIMIT_RPM = int(os.getenv("RATE_LIMIT_RPM", "60"))
+DEMO_RATE_LIMIT_RPM = int(os.getenv("DEMO_RATE_LIMIT_RPM", "10"))
+BASE_USDC_CONTRACT = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+
+_buckets: dict[str, deque[float]] = defaultdict(deque)
+
+
+def get_auth_mode() -> str:
+    parts: list[str] = []
+    if os.getenv("RAPIDAPI_PROXY_SECRET", "").strip():
+        parts.append("rapidapi")
+    if os.getenv("API_KEYS", "").strip():
+        parts.append("apikey")
+    if is_paypal_configured() or os.getenv("TOKEN_SIGNING_SECRET", "").strip():
+        parts.append("paypal-signed")
+    return "+".join(parts) if parts else "open-dev"
+
+
+def get_payment_info() -> dict[str, Any]:
+    pay_to_base = os.getenv("PAY_TO_BASE_ADDRESS", "").strip()
+    rapidapi_url = os.getenv("RAPIDAPI_LISTING_URL", "").strip()
+    pack_price = get_pack_price_usd()
+    info: dict[str, Any] = {
+        "pricing_model": "paypal_instant_key_or_subscription_or_usdc",
+        "rapidapi_url": rapidapi_url or None,
+        "paypal_checkout": {
+            "enabled": is_paypal_configured(),
+            "environment": get_paypal_env(),
+            "pack_price_usd": pack_price,
+            "create_order_endpoint": "/v1/billing/paypal/create-order",
+            "capture_order_endpoint": "/v1/billing/paypal/capture-order",
+        },
+        "tiers": [
+            {"name": "Basic (Free)", "price_usd_month": 0, "requests_per_month": 100},
+            {"name": "Pro Instant Pack (PayPal)", "price_usd_one_time": float(pack_price), "requests_included": 10000},
+            {"name": "Pro (RapidAPI)", "price_usd_month": 10, "requests_per_month": 10000},
+            {"name": "Ultra (RapidAPI)", "price_usd_month": 29, "requests_per_month": 100000},
+        ],
+    }
+    if pay_to_base:
+        info["crypto_x402"] = {
+            "scheme": "exact",
+            "network": "base-mainnet",
+            "chain_id": 8453,
+            "asset": "USDC",
+            "token_contract": BASE_USDC_CONTRACT,
+            "decimals": 6,
+            "pay_to": pay_to_base,
+            "price_per_call_usd": os.getenv("PRICE_PER_CALL_USD", "0.005"),
+        }
+    return info
+
+
+def reset_rate_limits() -> None:
+    _buckets.clear()
+
+
+def _enforce_rate_limit(bucket_key: str, rpm: int) -> None:
+    if rpm <= 0:
+        return
+    now = time.monotonic()
+    bucket = _buckets[bucket_key]
+    while bucket and (now - bucket[0]) > 60.0:
+        bucket.popleft()
+    if len(bucket) >= rpm:
+        raise HTTPException(status_code=429, detail=f"Rate limit exceeded ({rpm} requests/minute).")
+    bucket.append(now)
+
+
+def verify_demo_access(request: Request) -> str:
+    host = request.client.host if request.client else "local"
+    _enforce_rate_limit(f"demo:{host}", int(os.getenv("DEMO_RATE_LIMIT_RPM", str(DEMO_RATE_LIMIT_RPM))))
+    return f"demo:{host}"
+
+
+def verify_access(
+    request: Request,
+    x_api_key: str | None = Header(default=None),
+    x_rapidapi_proxy_secret: str | None = Header(default=None),
+    x_rapidapi_user: str | None = Header(default=None),
+) -> str:
+    rapid_secret = os.getenv("RAPIDAPI_PROXY_SECRET", "").strip()
+    valid_keys = [k.strip() for k in os.getenv("API_KEYS", "").split(",") if k.strip()]
+    signed_enabled = is_paypal_configured() or bool(os.getenv("TOKEN_SIGNING_SECRET", "").strip())
+
+    caller_id: str | None = None
+    if rapid_secret or valid_keys or signed_enabled:
+        authorized = False
+        if rapid_secret and x_rapidapi_proxy_secret and hmac.compare_digest(x_rapidapi_proxy_secret, rapid_secret):
+            authorized = True
+            caller_id = f"rapidapi:{x_rapidapi_user or 'anon'}"
+        if not authorized and valid_keys and x_api_key:
+            for vk in valid_keys:
+                if hmac.compare_digest(x_api_key, vk):
+                    authorized = True
+                    caller_id = f"apikey:{vk[:8]}"
+                    break
+        if not authorized and signed_enabled and x_api_key:
+            claims = verify_signed_api_key(x_api_key)
+            if claims:
+                authorized = True
+                caller_id = f"paypal:{claims.get('ord', 'user')}"
+        if not authorized:
+            if os.getenv("PAY_TO_BASE_ADDRESS", "").strip() or is_paypal_configured():
+                raise HTTPException(
+                    status_code=402,
+                    detail={
+                        "error": "Payment or API key required",
+                        "hint": "Provide X-API-Key, purchase instant $10 access via PayPal at /, subscribe via RapidAPI, or pay Base USDC.",
+                        "payment": get_payment_info(),
+                    },
+                )
+            raise HTTPException(status_code=401, detail="Unauthorized. Provide a valid X-API-Key or route through RapidAPI.")
+    else:
+        host = request.client.host if request.client else "local"
+        caller_id = f"dev:{host}"
+
+    _enforce_rate_limit(caller_id, int(os.getenv("RATE_LIMIT_RPM", str(RATE_LIMIT_RPM))))
+    return caller_id
