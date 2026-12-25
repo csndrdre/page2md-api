@@ -431,5 +431,10 @@
         "title": "ValidationError"
       }
     }
-  }
+  },
+  "servers": [
+    {
+      "url": "https://page2md-api.onrender.com"
+    }
+  ]
 }
