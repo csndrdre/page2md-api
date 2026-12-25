@@ -149,3 +149,48 @@ def test_demo_bounds_and_rate_limit(monkeypatch):
     assert client.post("/v1/demo/extract", json={"html": "<h1>Demo</h1>"}).status_code == 200
     assert client.post("/v1/demo/extract", json={"html": "<p>" + ("a" * 15000) + "</p>"}).status_code == 413
     assert client.post("/v1/demo/extract", json={"html": "<h1>Demo</h1>"}).status_code == 429
+
+
+def test_base_usdc_autonomous_claim_and_unlock(monkeypatch):
+    pay_to = "0x314DA6322525A9fD545bA43f06c5e71fC32c061f"
+    monkeypatch.setenv("PAY_TO_BASE_ADDRESS", pay_to)
+    monkeypatch.setenv("TOKEN_SIGNING_SECRET", "p2md-hmac-secret-test")
+
+    to_topic = "0x" + pay_to.lower().removeprefix("0x").rjust(64, "0")
+    from_topic = "0x" + "bb" * 32
+    valid_tx = "0x" + "aa" * 32
+
+    class FakeResp:
+        def __init__(self, obj):
+            self._buf = io.BytesIO(json.dumps(obj).encode("utf-8"))
+        def read(self):
+            return self._buf.read()
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    def fake_rpc(req, timeout=15):
+        return FakeResp({
+            "result": {
+                "status": "0x1",
+                "logs": [{
+                    "address": billing.BASE_USDC_CONTRACT,
+                    "topics": [billing.ERC20_TRANSFER_TOPIC, from_topic, to_topic],
+                    "data": hex(1_000_000),  # 1.00 USDC Starter
+                }],
+            }
+        })
+
+    monkeypatch.setattr(billing.urllib.request, "urlopen", fake_rpc)
+
+    ok = client.post("/v1/billing/usdc/claim", json={"tx_hash": valid_tx})
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["tier"] == "usdc_starter"
+    assert body["valid_days"] == 30
+    assert body["api_key"].startswith("p2md_v1.")
+
+    res = client.post("/v1/extract", json={"html": "<h1>Unlocked</h1>"}, headers={"X-API-Key": body["api_key"]})
+    assert res.status_code == 200
+    assert "# Unlocked" in res.json()["markdown"]

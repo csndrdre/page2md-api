@@ -62,6 +62,9 @@ def get_payment_info() -> dict[str, Any]:
             "decimals": 6,
             "pay_to": pay_to_base,
             "price_per_call_usd": os.getenv("PRICE_PER_CALL_USD", "0.005"),
+            "instant_claim_endpoint": "/v1/billing/usdc/claim",
+            "starter_pack_usdc": "1.00 (30 days)",
+            "pro_pack_usdc": "10.00 (365 days)",
         }
     return info
 

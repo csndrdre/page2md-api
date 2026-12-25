@@ -3,7 +3,7 @@
   "info": {
     "title": "Page2MD Micro-API",
     "description": "Convert messy HTML or public webpages into clean LLM-ready Markdown, structured JSON tables, deduplicated links, headings outline, metadata, and estimated token counts\u2014fast, SSRF-hardened, zero headless browser.",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "paths": {
     "/health": {
@@ -71,6 +71,46 @@
                   "additionalProperties": true,
                   "type": "object",
                   "title": "Response X402 Manifest  Well Known X402 Json Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/billing/usdc/claim": {
+      "post": {
+        "summary": "Usdc Claim Endpoint",
+        "operationId": "usdc_claim_endpoint_v1_billing_usdc_claim_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimUsdcRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Usdc Claim Endpoint V1 Billing Usdc Claim Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -244,6 +284,20 @@
           "order_id"
         ],
         "title": "CaptureOrderRequest"
+      },
+      "ClaimUsdcRequest": {
+        "properties": {
+          "tx_hash": {
+            "type": "string",
+            "title": "Tx Hash",
+            "description": "Confirmed Base Mainnet Native USDC transfer transaction hash (0x...)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tx_hash"
+        ],
+        "title": "ClaimUsdcRequest"
       },
       "ExtractRequest": {
         "properties": {

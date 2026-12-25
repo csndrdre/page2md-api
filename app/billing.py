@@ -20,6 +20,12 @@ DEFAULT_PACK_PRICE_USD = "10.00"
 DEFAULT_PACK_NAME = "Page2MD Pro — 10,000 Extractions (1 Year Access)"
 DEFAULT_PACK_TTL_DAYS = 365
 
+BASE_RPC_URL = os.getenv("BASE_RPC_URL", "https://mainnet.base.org")
+BASE_USDC_CONTRACT = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
+ERC20_TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+MIN_USDC_STARTER = 1.0
+MIN_USDC_PRO = 10.0
+
 
 def get_paypal_env() -> str:
     val = os.getenv("PAYPAL_ENVIRONMENT", "SANDBOX").strip().upper()
@@ -202,6 +208,57 @@ def capture_paypal_order(order_id: str) -> dict[str, Any]:
         "environment": get_paypal_env(),
         "order_id": clean_id,
         "amount_usd": f"{captured_amount:.2f}",
+        "api_key": api_key,
+        "header_name": "X-API-Key",
+    }
+
+
+def verify_base_usdc_tx_and_issue_key(tx_hash: str) -> dict[str, Any]:
+    pay_to = os.getenv("PAY_TO_BASE_ADDRESS", "").strip().lower()
+    if not pay_to or not pay_to.startswith("0x") or len(pay_to) != 42:
+        raise RuntimeError("PAY_TO_BASE_ADDRESS is not configured on this server.")
+    h = tx_hash.strip().lower()
+    if not h.startswith("0x") or len(h) != 66 or not all(c in "0123456789abcdef" for c in h[2:]):
+        raise ValueError("Invalid Base transaction hash (expected 0x followed by 64 hex chars).")
+
+    rpc_url = os.getenv("BASE_RPC_URL", BASE_RPC_URL)
+    req = urllib.request.Request(
+        rpc_url,
+        data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_getTransactionReceipt", "params": [h]}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "User-Agent": "page2md-usdc/0.2"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        rpc_data = json.loads(resp.read().decode("utf-8"))
+
+    receipt = rpc_data.get("result")
+    if not isinstance(receipt, dict):
+        raise ValueError("Transaction receipt not found yet on Base Mainnet.")
+    if str(receipt.get("status", "")).lower() != "0x1":
+        raise ValueError("On-chain transaction failed or reverted (status != 0x1).")
+
+    expected_to_topic = "0x" + pay_to.removeprefix("0x").rjust(64, "0")
+    total_raw = 0
+    for log in receipt.get("logs") or []:
+        if str(log.get("address", "")).lower() != BASE_USDC_CONTRACT:
+            continue
+        topics = [str(t).lower() for t in (log.get("topics") or [])]
+        if len(topics) >= 3 and topics[0] == ERC20_TRANSFER_TOPIC and topics[2] == expected_to_topic:
+            total_raw += int(str(log.get("data") or "0x0"), 16)
+
+    usdc_amount = round(total_raw / 1_000_000.0, 6)
+    if usdc_amount + 1e-6 < MIN_USDC_STARTER:
+        raise ValueError(f"No qualifying Native USDC transfer to {pay_to} found in tx {h} (min {MIN_USDC_STARTER:.2f} USDC).")
+
+    tier, ttl_days = ("usdc_pro", 365) if (usdc_amount + 1e-6 >= MIN_USDC_PRO) else ("usdc_starter", 30)
+    api_key = issue_signed_api_key(order_id=f"base:{h[:18]}", tier=tier, ttl_days=ttl_days)
+    return {
+        "status": "VERIFIED",
+        "network": "base-mainnet",
+        "tx_hash": h,
+        "amount_usdc": f"{usdc_amount:.2f}",
+        "tier": tier,
+        "valid_days": ttl_days,
         "api_key": api_key,
         "header_name": "X-API-Key",
     }

@@ -17,6 +17,7 @@ from app.billing import (
     get_pack_price_usd,
     get_paypal_env,
     is_paypal_configured,
+    verify_base_usdc_tx_and_issue_key,
 )
 from app.extractor import ExtractOptions, SSRFBlockedError, extract_html, fetch_public_url
 from app.security import (
@@ -30,7 +31,7 @@ from app.security import (
 
 app = FastAPI(
     title="Page2MD Micro-API",
-    version="0.1.0",
+    version="0.2.0",
     description=(
         "Convert messy HTML or public webpages into clean LLM-ready Markdown, structured JSON tables, "
         "deduplicated links, headings outline, metadata, and estimated token counts—fast, SSRF-hardened, zero headless browser."
@@ -55,6 +56,10 @@ class DemoExtractRequest(BaseModel):
 
 class CaptureOrderRequest(BaseModel):
     order_id: str = Field(..., description="PayPal order ID returned after buyer approval")
+
+
+class ClaimUsdcRequest(BaseModel):
+    tx_hash: str = Field(..., description="Confirmed Base Mainnet Native USDC transfer transaction hash (0x...)")
 
 
 def _build_landing_html() -> str:
@@ -139,9 +144,21 @@ def _build_landing_html() -> str:
     <div class="buycard">
       <div>
         <strong style="font-size:1.05rem;">Need Production URL &amp; Large HTML Extraction (up to 2 MB, 60 req/min)?</strong>
-        <div style="color:#93a3c7; font-size:0.92rem; margin-top:4px;">Instant signed API key issued automatically after PayPal checkout (10,000 calls / 1-year access), or pay via Base Mainnet USDC.</div>
+        <div style="color:#93a3c7; font-size:0.92rem; margin-top:4px;">Instant signed API key via PayPal or trustless Base Mainnet Native USDC (<strong>$1</strong> = 30d Starter &middot; <strong>$10</strong> = 1yr Pro).</div>
       </div>
       <div>{buy_btn}</div>
+    </div>
+
+    <div class="card" style="margin-top:16px;">
+      <h2>Instant Self-Serve Base Mainnet USDC Unlock (No Account Needed)</h2>
+      <div style="color:#93a3c7; font-size:0.9rem; margin-bottom:10px;">
+        Send <strong>1+ USDC</strong> (Starter, 30d) or <strong>10+ USDC</strong> (Pro, 1 yr) on <strong>Base Mainnet</strong> to
+        <code>{os.getenv("PAY_TO_BASE_ADDRESS", "0x314DA6322525A9fD545bA43f06c5e71fC32c061f")}</code>, then paste your tx hash for an immediate <code>X-API-Key</code>:
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:8px;">
+        <input id="usdcTx" type="text" placeholder="0x... Base Mainnet USDC transaction hash" style="flex:1; min-width:260px; background:#090d1a; color:#e6ecf8; border:1px solid #253052; border-radius:8px; padding:10px 12px; font-family:ui-monospace,Consolas,monospace; font-size:13px;" />
+        <button class="btn" id="claimUsdcBtn" onclick="claimUsdc()">Verify Tx &amp; Get API Key</button>
+      </div>
     </div>
   </div>
   <script>
@@ -182,6 +199,35 @@ def _build_landing_html() -> str:
         banner.textContent = 'Network error: ' + e;
       }} finally {{
         btn.disabled = false;
+      }}
+    }}
+
+    async function claimUsdc() {{
+      const tx = document.getElementById('usdcTx').value.trim();
+      const btn = document.getElementById('claimUsdcBtn');
+      const banner = document.getElementById('payBanner');
+      if (!tx) return;
+      btn.disabled = true; btn.textContent = 'Verifying on Base...';
+      try {{
+        const res = await fetch('/v1/billing/usdc/claim', {{
+          method: 'POST',
+          headers: {{ 'Content-Type': 'application/json' }},
+          body: JSON.stringify({{ tx_hash: tx }})
+        }});
+        const data = await res.json();
+        banner.style.display = 'block';
+        if (!res.ok) {{
+          banner.className = 'banner err';
+          banner.textContent = 'Base USDC verification failed: ' + (data.detail || JSON.stringify(data));
+          return;
+        }}
+        banner.className = 'banner';
+        banner.innerHTML = '<strong>Verified ' + data.amount_usdc + ' USDC on Base (' + data.tier + ', ' + data.valid_days + ' days)!</strong> Save your <code>X-API-Key</code>:<div class="keybox">' + data.api_key + '</div>';
+      }} catch (e) {{
+        banner.className = 'banner err'; banner.style.display = 'block';
+        banner.textContent = 'Network error: ' + e;
+      }} finally {{
+        btn.disabled = false; btn.textContent = 'Verify Tx & Get API Key';
       }}
     }}
 
@@ -247,6 +293,18 @@ def x402_manifest() -> dict:
         ],
         "payment": get_payment_info(),
     }
+
+
+@app.post("/v1/billing/usdc/claim")
+def usdc_claim_endpoint(payload: ClaimUsdcRequest) -> dict:
+    try:
+        return verify_base_usdc_tx_and_issue_key(payload.tx_hash)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Base RPC verification error: {exc}") from exc
 
 
 @app.post("/v1/billing/paypal/create-order")
