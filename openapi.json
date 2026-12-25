@@ -3,7 +3,7 @@
   "info": {
     "title": "Page2MD Micro-API",
     "description": "Convert messy HTML or public HTTP(S) URLs into clean LLM-ready Markdown, structured JSON tables, deduplicated links, metadata, and estimated token counts. Takes html or url. SSRF-hardened, zero headless browser. For JS-rendered SPA screenshots, use a headless browser API instead.",
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "paths": {
     "/health": {
@@ -254,6 +254,9 @@
                 }
               }
             }
+          },
+          "402": {
+            "description": "Payment Required \u2014 x402 v2 USDC offer on Base Mainnet & Solana Mainnet ($0.02/call)"
           },
           "422": {
             "description": "Validation Error",

@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 import urllib.error
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from app.billing import (
@@ -33,7 +33,7 @@ from app.x402 import X402PaymentMiddleware, X402RouteSpec, openapi_x_payment_inf
 
 app = FastAPI(
     title="Page2MD Micro-API",
-    version="0.3.0",
+    version="0.4.0",
     description=(
         "Convert messy HTML or public HTTP(S) URLs into clean LLM-ready Markdown, structured JSON tables, "
         "deduplicated links, metadata, and estimated token counts. Takes html or url. "
@@ -171,7 +171,7 @@ def _build_landing_html() -> str:
       <h2>Instant Self-Serve Base Mainnet USDC Unlock (No Account Needed)</h2>
       <div style="color:#93a3c7; font-size:0.9rem; margin-bottom:10px;">
         Send <strong>1+ USDC</strong> (Starter, 30d) or <strong>10+ USDC</strong> (Pro, 1 yr) on <strong>Base Mainnet</strong> to
-        <code>{os.getenv("PAY_TO_BASE_ADDRESS", "0x314DA6322525A9fD545bA43f06c5e71fC32c061f")}</code>, then paste your tx hash for an immediate <code>X-API-Key</code>:
+        <code>{os.getenv("PAY_TO_BASE_ADDRESS", "0xAe2FA2aFd29b4d080BcA71D19e956931be45d136")}</code>, then paste your tx hash for an immediate <code>X-API-Key</code>:
       </div>
       <div style="display:flex; flex-wrap:wrap; gap:8px;">
         <input id="usdcTx" type="text" placeholder="0x... Base Mainnet USDC transaction hash" style="flex:1; min-width:260px; background:#090d1a; color:#e6ecf8; border:1px solid #253052; border-radius:8px; padding:10px 12px; font-family:ui-monospace,Consolas,monospace; font-size:13px;" />
@@ -283,6 +283,28 @@ def landing() -> str:
     return _build_landing_html()
 
 
+@app.get("/llms.txt", response_class=PlainTextResponse, include_in_schema=False)
+def llms_txt(request: Request) -> str:
+    origin = str(request.base_url).rstrip("/")
+    if origin.startswith("http://") and not any(h in origin for h in ("127.0.0.1", "localhost", "testserver")):
+        origin = "https://" + origin.removeprefix("http://")
+    pay_base = os.getenv("PAY_TO_BASE_ADDRESS", "0xAe2FA2aFd29b4d080BcA71D19e956931be45d136")
+    pay_sol = os.getenv("PAY_TO_SOLANA_ADDRESS", "Bdtmoydvkpxjf3Prn87YAr9eCWc7b36DpnWWUrSPf2bp")
+    return (
+        f"# Page2MD Micro-API (v{app.version})\n\n"
+        "> SSRF-hardened HTML & public webpage to LLM/RAG-ready Markdown, structured JSON tables, links, metadata & token counts.\n\n"
+        "## Paid Endpoint ($0.02 USDC/call via x402 v2 on Base & Solana Mainnet)\n"
+        f"- POST {origin}/v1/extract — Convert raw HTML or a public URL into clean GitHub-Flavored Markdown, JSON tables, links & token count.\n\n"
+        "## Discovery & Payment\n"
+        f"- OpenAPI 3.1: {origin}/openapi.json\n"
+        f"- x402 Discovery: {origin}/.well-known/x402\n"
+        f"- Base Mainnet USDC payTo: {pay_base}\n"
+        f"- Solana Mainnet USDC payTo: {pay_sol}\n"
+        f"- Self-Serve Base USDC Pass ($1 Starter / $10 Pro) & $10 PayPal Checkout: {origin}/\n"
+        "- MCP Server (all 45 suite tools): npx -y github:csndrdre/agent-toolbox-mcp\n"
+    )
+
+
 @app.get("/health")
 def health() -> dict[str, str | int | bool]:
     return {
@@ -368,7 +390,10 @@ def demo_extract_endpoint(payload: DemoExtractRequest, _caller: str = Depends(ve
     return extract_html(payload.html, ExtractOptions(main_content_only=payload.main_content_only))
 
 
-@app.post("/v1/extract", openapi_extra=openapi_x_payment_info("0.02"))
+X402_RESPONSES = {402: {"description": "Payment Required — x402 v2 USDC offer on Base Mainnet & Solana Mainnet ($0.02/call)"}}
+
+
+@app.post("/v1/extract", openapi_extra=openapi_x_payment_info("0.02"), responses=X402_RESPONSES)
 def extract_endpoint(payload: ExtractRequest, _caller: str = Depends(verify_access)) -> dict:
     if not payload.html and not payload.url:
         raise HTTPException(status_code=422, detail="Provide either 'html' or 'url'.")
