@@ -25,18 +25,36 @@ from app.security import (
     MAX_HTML_BYTES,
     get_auth_mode,
     get_payment_info,
+    has_valid_alt_auth,
     verify_access,
     verify_demo_access,
 )
+from app.x402 import X402PaymentMiddleware, X402RouteSpec, openapi_x_payment_info
 
 app = FastAPI(
     title="Page2MD Micro-API",
-    version="0.2.0",
+    version="0.3.0",
     description=(
-        "Convert messy HTML or public webpages into clean LLM-ready Markdown, structured JSON tables, "
-        "deduplicated links, headings outline, metadata, and estimated token counts—fast, SSRF-hardened, zero headless browser."
+        "Convert messy HTML or public HTTP(S) URLs into clean LLM-ready Markdown, structured JSON tables, "
+        "deduplicated links, metadata, and estimated token counts. Takes html or url. "
+        "SSRF-hardened, zero headless browser. For JS-rendered SPA screenshots, use a headless browser API instead."
     ),
 )
+
+X402_ROUTES = {
+    ("POST", "/v1/extract"): X402RouteSpec(
+        method="POST",
+        path="/v1/extract",
+        description=(
+            "Convert raw HTML or a public URL into clean GFM Markdown, structured JSON tables, links, metadata, and LLM token count. "
+            "Takes html or url plus optional main_content_only. For JavaScript-rendered SPAs requiring Chromium, use a browser scraper instead."
+        ),
+        input_example={"html": "<article><h1>Pricing</h1><table><tr><th>Plan</th><th>USD</th></tr><tr><td>Pro</td><td>$10</td></tr></table></article>"},
+        output_example={"markdown": "# Pricing\n\n| Plan | USD |\n| --- | --- |\n| Pro | $10 |", "tables": [{"headers": ["Plan", "USD"], "records": [{"Plan": "Pro", "USD": "$10"}]}]},
+        input_schema={"type": "object", "properties": {"html": {"type": "string"}, "url": {"type": "string"}, "main_content_only": {"type": "boolean"}}},
+    ),
+}
+app.add_middleware(X402PaymentMiddleware, routes=X402_ROUTES, has_alt_auth=has_valid_alt_auth)
 
 
 class ExtractRequest(BaseModel):
@@ -283,6 +301,14 @@ def pricing() -> dict:
     return get_payment_info()
 
 
+@app.get("/.well-known/x402", include_in_schema=False)
+def x402_discovery(request: Request) -> dict:
+    origin = str(request.base_url).rstrip("/")
+    if origin.startswith("http://") and not any(h in origin for h in ("127.0.0.1", "localhost", "testserver")):
+        origin = "https://" + origin.removeprefix("http://")
+    return {"version": 1, "resources": [f"{origin}/v1/extract"]}
+
+
 @app.get("/.well-known/x402.json")
 def x402_manifest() -> dict:
     return {
@@ -342,7 +368,7 @@ def demo_extract_endpoint(payload: DemoExtractRequest, _caller: str = Depends(ve
     return extract_html(payload.html, ExtractOptions(main_content_only=payload.main_content_only))
 
 
-@app.post("/v1/extract")
+@app.post("/v1/extract", openapi_extra=openapi_x_payment_info("0.02"))
 def extract_endpoint(payload: ExtractRequest, _caller: str = Depends(verify_access)) -> dict:
     if not payload.html and not payload.url:
         raise HTTPException(status_code=422, detail="Provide either 'html' or 'url'.")

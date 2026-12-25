@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Page2MD Micro-API",
-    "description": "Convert messy HTML or public webpages into clean LLM-ready Markdown, structured JSON tables, deduplicated links, headings outline, metadata, and estimated token counts\u2014fast, SSRF-hardened, zero headless browser.",
-    "version": "0.2.0"
+    "description": "Convert messy HTML or public HTTP(S) URLs into clean LLM-ready Markdown, structured JSON tables, deduplicated links, metadata, and estimated token counts. Takes html or url. SSRF-hardened, zero headless browser. For JS-rendered SPA screenshots, use a headless browser API instead.",
+    "version": "0.3.0"
   },
   "paths": {
     "/health": {
@@ -265,6 +265,18 @@
               }
             }
           }
+        },
+        "x-payment-info": {
+          "protocols": [
+            "x402"
+          ],
+          "pricingMode": "fixed",
+          "price": "0.02",
+          "currency": "USD",
+          "networks": [
+            "eip155:8453",
+            "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
+          ]
         }
       }
     }
